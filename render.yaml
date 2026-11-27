@@ -1,0 +1,22 @@
+databases:
+  - name: promoflash-db
+    plan: basic-256mb
+services:
+  - type: web
+    name: promoflash
+    runtime: node
+    plan: starter
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: promoflash-db
+          property: connectionString
+      - key: ADMIN_TOKEN
+        generateValue: true
+      - key: DRY_RUN
+        value: "true"
+      - key: NODE_VERSION
+        value: "22.16.0"
