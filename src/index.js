@@ -1,6 +1,7 @@
 import express from 'express';
 import {createHash,timingSafeEqual} from 'node:crypto';
 import pg from 'pg';
+import {generateMeliLink} from './meli-browser.js';
 const env=process.env, app=express();
 if(!env.DATABASE_URL)throw Error('DATABASE_URL obrigatório');
 const db=new pg.Pool({connectionString:env.DATABASE_URL});
@@ -40,6 +41,15 @@ async function collect(){
  for(const j of jobs)if(j.status==='rejected')console.error(j.reason.message);
  return jobs.map(j=>j.status);
 }
+let browserBusy=false;
+app.post('/admin/meli/generate',async(req,res)=>{
+ if(browserBusy)return res.sendStatus(429);
+ browserBusy=true;
+ try{const link=await generateMeliLink(req.body.productUrl);res.json({link,requiresReview:true});}
+ catch(e){res.status(422).json({error:'Não foi possível gerar o link. Verifique sessão, portal e seletores.'});}
+ finally{browserBusy=false;}
+});
+app.get('/public/offers',async(_,res)=>res.json((await db.query('SELECT body FROM offers WHERE created>$1 ORDER BY created DESC LIMIT 100',[Date.now()-30*60000])).rows.map(x=>JSON.parse(x.body))));
 app.get('/admin/offers',async(_,res)=>res.json((await db.query('SELECT body FROM offers ORDER BY created DESC')).rows.map(x=>JSON.parse(x.body))));
 app.post('/admin/offers',async(req,res)=>{try{await save(req.body);res.sendStatus(201);}catch(e){res.status(400).json({error:e.message});}});
 app.put('/admin/subscribers/:phone',async(req,res)=>{if(!/^\d{10,15}$/.test(req.params.phone)||typeof req.body.active!=='boolean'||(req.body.active&&!req.body.consentConfirmed))return res.sendStatus(400);await db.query('INSERT INTO subscribers VALUES($1,$2) ON CONFLICT(phone) DO UPDATE SET active=excluded.active',[req.params.phone,Number(req.body.active)]);res.sendStatus(204);});
@@ -49,7 +59,7 @@ async function publish(){
  try{
  if(env.DRY_RUN!=='false')return;
  if(!env.WHATSAPP_TOKEN||!env.WHATSAPP_PHONE_ID||!env.GRAPH_VERSION)throw Error('Credenciais WhatsApp ausentes');
- const offers=(await db.query('SELECT body FROM offers WHERE created>$1 ORDER BY created DESC',[Date.now()-30*60000])).rows.map(x=>JSON.parse(x.body)).filter(x=>x.discount>=Number(env.MIN_DISCOUNT||30)).sort((a,b)=>b.discount-a.discount);
+ const offers=(await db.query('SELECT body FROM offers WHERE created>$1 ORDER BY created DESC',[Date.now()-30*60000])).rows.map(x=>JSON.parse(x.body)).filter(x=>x.platform!=='mercadolivre'&&x.discount>=Number(env.MIN_DISCOUNT||30)).sort((a,b)=>b.discount-a.discount);
  for(const {phone} of (await db.query('SELECT phone FROM subscribers WHERE active=1')).rows){
  const sent=new Set((await db.query('SELECT id FROM deliveries WHERE phone=$1',[phone])).rows.map(x=>x.id));const o=offers.find(x=>!sent.has(x.id));if(!o)continue;
  const claim=await db.query('INSERT INTO deliveries VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[o.id,phone,'pending']);if(!claim.rowCount)continue;
