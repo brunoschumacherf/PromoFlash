@@ -4,10 +4,8 @@ databases:
 services:
   - type: web
     name: promoflash
-    runtime: node
+    runtime: docker
     plan: starter
-    buildCommand: npm install
-    startCommand: npm start
     healthCheckPath: /health
     envVars:
       - key: DATABASE_URL
